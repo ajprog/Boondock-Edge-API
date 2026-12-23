@@ -219,19 +219,18 @@ available. Device flashing requires `bootloader.bin`, `partitions.bin`, and
 `firmware.bin`. Some GitHub releases provide `firmware.bin` for OTA only.
 The first catalog migration imports entries from `firmware/firmware.json`.
 
-Device settings reported to `POST /api/device/settings` update the channel selected
+Device settings reported to `POST /api/settings` update the channel selected
 by `mac_address` in SQLite. The legacy form fields (`mac_address` and a JSON
-string named `settings`) remain supported. `GET /api/device/settings/<mac>` reads
+string named `settings`) remain supported. `GET /api/settings/<mac>` reads
 that channel and returns supported settings in the firmware schema: `a.ath`,
 `a.stm`, `a.mrm`, `a.xrm`, `a.cg`, `ho`, and `cip.ip`. Other firmware fields are
 not stored by this endpoint. Device reports do not initiate an outbound sync.
 Legacy `device_settings/<MAC>.json` files are no longer read or written.
-The `/api/v1/settings` POST and `/api/v1/settings/<mac>` GET routes remain
-aliases during migration. Both route families accept a trailing slash.
+Both settings routes accept a trailing slash.
 
 Channels persist a `synced` boolean (initially false). A user channel save sets
 it to false; a successful USB sync sets it to true. On an authenticated
-`POST /api/v1/events`, a false flag includes the channel's firmware `settings`
+`POST /api/events`, a false flag includes the channel's firmware `settings`
 object in the successful response and sets the flag to true. Later events omit
 `settings` until another user save. Payloads over 4096 serialized bytes remain
 pending. Device settings reports preserve the flag. Event delivery tracks one

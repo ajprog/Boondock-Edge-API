@@ -22,6 +22,7 @@ def test_cloud_transcription_uses_supplied_settings_key(monkeypatch, tmp_path):
 
     def post(url, **kwargs):
         captured.update(kwargs)
+        captured['url'] = url
         return Response()
 
     settings = type(
@@ -37,7 +38,8 @@ def test_cloud_transcription_uses_supplied_settings_key(monkeypatch, tmp_path):
     assert result == "done"
     assert captured["headers"]["X-Boondock-Key"] == "dashboard-key"
     assert captured["timeout"] == 60
-    assert captured["data"] == {"model_id": "whisper-large-v3-turbo"}
+    assert captured['url'] == 'https://api.boondock.cloud/api/v3/transcribe/eleven'
+    assert 'data' not in captured
 
 
 def test_cloud_transcription_rejects_missing_settings_key(monkeypatch, tmp_path):

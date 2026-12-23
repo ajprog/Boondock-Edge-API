@@ -45,13 +45,17 @@ def test_firmware_catalog_round_trip_and_device_matching(admin_auth, monkeypatch
     assert saved['legacy_1.0.0']['device_type'] == ''
 
     def check_update(**query):
-        response = client.get('/api/v1/firmware/check', headers=admin_auth,
+        response = client.get('/api/firmware/check', headers=admin_auth,
                               query_string={'current_version': '0.0.0', **query})
         assert response.status_code == 200
         return response.json
 
     assert check_update()['target_version'] == '1.0.0'
-    assert check_update(device_type=' recorder plus ')['target_version'] == '2.2.0'
+    upgrade = check_update(device_type=' recorder plus ')
+    assert upgrade['target_version'] == '2.2.0'
+    download = client.get(upgrade['download_link'], headers=admin_auth)
+    assert download.status_code == 200
+    assert download.data == b'test'
     assert check_update(device_type='Recorder Pro')['upgrade_available'] is False
 
 

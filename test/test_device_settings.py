@@ -25,8 +25,7 @@ def device_settings_api(admin_auth, initialized_settings_manager):
             {'Authorization': f'Bearer {token}'}, admin_auth)
 
 
-@pytest.mark.parametrize('base', ['/api/v1/settings', '/api/device/settings',
-                                 '/api/v1/settings/', '/api/device/settings/'])
+@pytest.mark.parametrize('base', ['/api/settings', '/api/settings/'])
 def test_report_updates_channel_and_get_reads_latest_channel(device_settings_api, monkeypatch, base):
     client, manager, channel_id, _, headers, admin_headers = device_settings_api
     from app.services import channel_recorder_sync as sync
@@ -69,14 +68,14 @@ def test_report_updates_channel_and_get_reads_latest_channel(device_settings_api
 def test_invalid_report_does_not_change_channel(device_settings_api, settings):
     client, manager, channel_id, _, headers, _ = device_settings_api
     before = manager.get_channel(channel_id)
-    response = client.post('/api/v1/settings', headers=headers, data={
+    response = client.post('/api/settings', headers=headers, data={
         'mac_address': 'AABBCCDDEEFF', 'settings': json.dumps(settings),
     })
     assert response.status_code == 400
     assert manager.get_channel(channel_id) == before
 
 
-@pytest.mark.parametrize('base', ['/api/v1/settings', '/api/device/settings'])
+@pytest.mark.parametrize('base', ['/api/settings', '/api/settings/'])
 def test_device_cannot_report_or_read_another_mac(device_settings_api, base):
     client, manager, _, other_id, headers, _ = device_settings_api
     before = manager.get_channel(other_id)
@@ -84,14 +83,14 @@ def test_device_cannot_report_or_read_another_mac(device_settings_api, base):
         'mac_address': '112233445566', 'settings': '{"a":{"ath":99}}',
     })
     assert response.status_code == 403
-    assert client.get(f'{base}/112233445566', headers=headers).status_code == 403
+    assert client.get(f'{base.rstrip("/")}/112233445566', headers=headers).status_code == 403
     assert manager.get_channel(other_id) == before
 
 
 def test_report_database_failure_is_not_acknowledged(device_settings_api, monkeypatch):
     client, manager, _, _, headers, _ = device_settings_api
     monkeypatch.setattr(manager, 'save_channel', lambda _channel: -1)
-    response = client.post('/api/v1/settings', headers=headers, data={
+    response = client.post('/api/settings', headers=headers, data={
         'mac_address': 'AABBCCDDEEFF', 'settings': '{"a":{"ath":35}}',
     })
     assert response.status_code == 500
@@ -111,7 +110,7 @@ def test_event_delivers_pending_settings_once(event_settings_api, event_type):
     event = {'mac_address': 'AA:BB:CC:DD:EE:FF', 'event_type': event_type}
     assert manager.get_channel(channel_id)['synced'] is False
 
-    response = client.post('/api/v1/events', headers=headers, json=event)
+    response = client.post('/api/events', headers=headers, json=event)
     assert response.status_code == 200
     assert response.mimetype == 'application/json'
     assert response.json['message'] == 'Event received'
@@ -119,7 +118,7 @@ def test_event_delivers_pending_settings_once(event_settings_api, event_type):
     assert 'token' not in response.json  # Existing valid-token behavior.
     assert response.json['settings'] == {'a': {'ath': 10, 'stm': 1500}}
     assert manager.get_channel(channel_id)['synced'] is True
-    response = client.post('/api/v1/events', headers=headers, json=event)
+    response = client.post('/api/events', headers=headers, json=event)
     assert response.status_code == 200
     assert 'settings' not in response.json
 
@@ -127,13 +126,13 @@ def test_event_delivers_pending_settings_once(event_settings_api, event_type):
 def test_event_without_matching_identity_leaves_settings_pending(event_settings_api):
     client, manager, channel_id, other_id, headers, _ = event_settings_api
     event = {'mac_address': 'AABBCCDDEEFF', 'event_type': 'ping'}
-    response = client.post('/api/v1/events', json=event)
+    response = client.post('/api/events', json=event)
     assert response.status_code == 200
     assert response.json['token']
     assert 'settings' not in response.json
     assert manager.get_channel(channel_id)['synced'] is False
 
-    response = client.post('/api/v1/events', headers=headers, json={**event, 'mac_address': '112233445566'})
+    response = client.post('/api/events', headers=headers, json={**event, 'mac_address': '112233445566'})
     assert response.status_code == 200
     assert 'settings' not in response.json
     assert manager.get_channel(other_id)['synced'] is False
@@ -145,7 +144,7 @@ def test_oversized_settings_remain_pending(event_settings_api, hostname):
     channel = manager.get_channel(channel_id)
     channel['device_hostname'] = hostname
     manager.save_channel(channel)
-    response = client.post('/api/v1/events', headers=headers, json={
+    response = client.post('/api/events', headers=headers, json={
         'mac_address': 'AABBCCDDEEFF', 'event_type': 'ping',
     })
     assert response.status_code == 200
@@ -160,7 +159,7 @@ def test_device_reports_preserve_sync_flag(event_settings_api, synced):
     channel = manager.get_channel(channel_id)
     channel['synced'] = synced
     manager.save_channel(channel)
-    response = client.post('/api/v1/settings', headers=headers, data={
+    response = client.post('/api/settings', headers=headers, data={
         'mac_address': 'AABBCCDDEEFF', 'settings': '{"a":{"ath":35}}',
     })
     assert response.status_code == 200

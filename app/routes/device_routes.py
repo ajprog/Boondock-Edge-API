@@ -13,7 +13,7 @@ import time
 import uuid
 from config import DATA_ROOT
 from datetime import datetime, timezone
-from flask import Blueprint, after_this_request, jsonify, request, send_file
+from flask import Blueprint, after_this_request, jsonify, request, send_file, url_for
 from flasgger import swag_from
 from ..middleware.auth_middleware import require_admin, require_permission
 from tempfile import NamedTemporaryFile
@@ -1330,7 +1330,6 @@ def firmware_check():
     try:
         from ..services.firmware_device_service import find_upgrade_for_device
 
-        base = request.url_root.rstrip("/")
         up = find_upgrade_for_device(cv, request.args.get("device_type", ""))
         if not up:
             return (
@@ -1345,7 +1344,7 @@ def firmware_check():
                 200,
             )
         fid, ver, desc = up
-        link = f"{base}/api/v1/firmware/download/{fid}/firmware.bin"
+        link = url_for('.firmware_download', firmware_id=fid, filename='firmware.bin', _external=True)
         return (
             jsonify(
                 {

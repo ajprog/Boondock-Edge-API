@@ -131,6 +131,9 @@ jobs:
           python -m pip install pytest
 
       - name: Run API tests
+        env:
+          BOONDOCK_DATA_ROOT: ${{ runner.temp }}/boondock-data
+          WERKZEUG_RUN_MAIN: "false"
         run: |
           set -euo pipefail
 

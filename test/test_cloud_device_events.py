@@ -63,7 +63,7 @@ def test_event_io_leaves_table_creation_to_setup_or_upgrade(monkeypatch, tmp_pat
         assert connection.execute('PRAGMA table_info(cloud_device_events)').fetchall() == []
 
 
-def test_v1_events_bootstraps_device_and_returns_token(
+def test_events_bootstraps_device_and_returns_token(
     initialized_settings_manager, recording_store
 ):
     manager = initialized_settings_manager
@@ -80,7 +80,7 @@ def test_v1_events_bootstraps_device_and_returns_token(
 
     client = create_app().test_client()
     response = client.post(
-        "/api/v1/events",
+        "/api/events",
         json={
             "mac_address": "E0:8C:FE:64:0C:14",
             "event_type": " PING ",
@@ -140,9 +140,9 @@ def test_device_events_apply_the_same_states_from_either_source(device_upload_ap
     for event_type, expected_state in [('record_begin', 'recording'), ('ping', 'recording'), ('offline', 'offline')]:
         event = {'event_type': event_type}
         if source == 'standalone':
-            response = client.post('/api/v1/events', headers=headers, json={**event, 'mac_address': mac})
+            response = client.post('/api/events', headers=headers, json={**event, 'mac_address': mac})
         else:
-            response = client.post('/api/v2/audio/upload', headers=headers, data={
+            response = client.post('/api/audio/upload', headers=headers, data={
                 'audio_file': _test_wav(), 'events': json.dumps([event]),
             })
         assert response.status_code == 200
@@ -167,7 +167,7 @@ def test_audio_upload_saves_events_in_order_after_saving_audio(device_upload_api
         {"event_type": "online"},
     ]
     response = client.post(
-        "/api/v2/audio/upload",
+        "/api/audio/upload",
         headers=headers,
         data={"audio_file": _test_wav(), "events": json.dumps(events)},
     )
@@ -193,7 +193,7 @@ def test_audio_upload_ignores_events_if_audio_cannot_be_saved(device_upload_api,
 
     monkeypatch.setattr(device_routes, "connect_sqlite", fail_to_save)
     response = client.post(
-        "/api/v2/audio/upload",
+        "/api/audio/upload",
         headers=headers,
         data={"audio_file": _test_wav(), "events": '[{"event_type":"ping"}]'},
     )

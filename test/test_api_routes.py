@@ -13,7 +13,7 @@ import pytest
 
 PUBLIC_API_METHODS = {
     ("POST", "/api/auth/login"),
-    ("POST", "/api/v1/events"),
+    ("POST", "/api/events"),
     ("GET", "/api/time"),
     ("GET", "/api/ping"),
     ("GET", "/api/docs/<path:filename>"),
