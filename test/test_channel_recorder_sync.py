@@ -29,7 +29,7 @@ def test_import_maps_echo_tango_export_fields(monkeypatch):
     assert saved == [updated]
 
 
-def test_channel_export_imports_one_merged_echo_tango_document(monkeypatch):
+def test_usb_channel_update_does_not_replay_stale_recorder_settings(monkeypatch):
     from app.services import channel_recorder_sync as sync
 
     commands = []
@@ -50,11 +50,13 @@ def test_channel_export_imports_one_merged_echo_tango_document(monkeypatch):
             "a": {"ath": 10, "stm": 1000, "mrm": 1000, "xrm": 5000, "cg": 2},
             "w": [{"ss": "field-network", "pw": "secret"}],
             "u": {"en": [True, False]},
+            "s": {"usc": False, "rsc": False},
+            "wse": True,
         },
     )
 
     sync.export_channel_configuration(
-        {"threshold": "42", "silence": "1600", "min_rec": "1200", "max_rec": "25000", "audio_gain": "4"},
+        {"threshold": "42", "silence": "1600", "min_rec": "1200", "max_rec": "180000", "audio_gain": "4"},
         {"port": port},
     )
 
@@ -62,9 +64,7 @@ def test_channel_export_imports_one_merged_echo_tango_document(monkeypatch):
     command, payload = commands[0].split(" ", 1)
     assert command == "IMPORT"
     imported = json.loads(payload)
-    assert imported["a"] == {"ath": 42, "stm": 1600, "mrm": 1200, "xrm": 25000, "cg": 4}
-    assert imported["w"] == [{"ss": "field-network", "pw": "secret"}]
-    assert imported["u"] == {"en": [True, False]}
+    assert imported == {"a": {"ath": 42, "stm": 1600, "mrm": 1200, "xrm": 180000, "cg": 4}}
 
 
 def test_channel_import_requires_initial_export(monkeypatch):
@@ -108,18 +108,9 @@ def test_usb_and_wifi_use_identical_supported_fields_and_types(monkeypatch):
     sync.export_channel_configuration(channel, {'port': port})
     usb_config = json.loads(commands[0].removeprefix('IMPORT '))
     wifi_config = sync.device_configuration_from_channel(channel)
-    for key, value in wifi_config.items():
-        if isinstance(value, dict):
-            for nested_key, nested_value in value.items():
-                assert usb_config[key][nested_key] == nested_value
-                assert type(usb_config[key][nested_key]) is type(nested_value)
-        else:
-            assert usb_config[key] == value
-    assert usb_config['a']['prm'] == 500
-    assert usb_config['cip']['en'] is True
-    assert usb_config['w'] == initial['w']
-    assert usb_config['ho'] == 'new.local'
-    assert usb_config['cip']['ip'] == '192.168.1.3'
+    assert usb_config == wifi_config
+    for key in ('ath', 'stm', 'mrm', 'xrm', 'cg'):
+        assert type(usb_config['a'][key]) is int
     sync.forget_recorder_configuration(port)
 
 

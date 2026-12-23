@@ -1,6 +1,5 @@
 """Associate channels with USB recorders and synchronize their configuration."""
 
-from copy import deepcopy
 import json
 import threading
 from urllib.parse import urlsplit
@@ -35,7 +34,7 @@ _CHANNEL_TO_RECORDER = {
 }
 
 _config_lock = threading.Lock()
-_exported_configs = {}
+_exported_ports = set()
 
 def _inventory_by_port():
     inventory = {}
@@ -116,7 +115,7 @@ def import_recorder_configuration(channel, recorder, config):
     """Persist supported values from an Echo/Tango EXPORT document."""
     updated = channel_from_device_configuration(channel, config)
     with _config_lock:
-        _exported_configs[recorder['port']] = deepcopy(config)
+        _exported_ports.add(recorder['port'])
     for field in ('device_hostname', 'device_ip'):
         if recorder.get(field) or recorder.get(field.removeprefix('device_')):
             updated[field] = recorder.get(field) or recorder.get(field.removeprefix('device_'))
@@ -124,27 +123,20 @@ def import_recorder_configuration(channel, recorder, config):
     return updated
 
 def forget_recorder_configuration(port):
-    """Discard the saved export when a USB recorder disconnects."""
+    """Reset export readiness when a USB recorder disconnects."""
     with _config_lock:
-        _exported_configs.pop(port, None)
+        _exported_ports.discard(port)
 
 def export_channel_configuration(channel, recorder):
-    """Merge channel settings into the last export and import it atomically."""
+    """Send only channel-managed settings to the USB recorder."""
     port = recorder['port']
     with _config_lock:
-        saved_config = _exported_configs.get(port)
-        if saved_config is None:
+        if port not in _exported_ports:
             raise RuntimeError('Recorder configuration has not been exported')
-        config = deepcopy(saved_config)
 
-    # Both transports use the same fields and numeric types. Preserve unrelated
-    # settings from EXPORT, including other keys in the audio and IP sections.
-    for key, value in device_configuration_from_channel(channel).items():
-        if isinstance(value, dict):
-            config.setdefault(key, {}).update(value)
-        else:
-            config[key] = value
-
+    # Replaying the initial export would overwrite settings changed on the
+    # recorder after connection, such as whether it records to SD.
+    config = device_configuration_from_channel(channel)
     payload = json.dumps(config, separators=(',', ':'), ensure_ascii=True)
     success, _response = send_command_and_wait_response(
         port,
@@ -157,5 +149,3 @@ def export_channel_configuration(channel, recorder):
             f"JSON length={len(payload.encode('utf-8'))}, "
             f"command length={len(f'IMPORT {payload}' + chr(13) + chr(10))}"
         )
-    with _config_lock:
-        _exported_configs[port] = config

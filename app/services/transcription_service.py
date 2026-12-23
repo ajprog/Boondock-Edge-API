@@ -73,10 +73,9 @@ def request_openai_transcription(audio_file, filename, timeout=60):
     }
     try:
         return requests.post(
-            "https://api.boondock.cloud/api/v3/transcribe/openai",
+            "https://api.boondock.cloud/api/v3/transcribe/eleven",
             headers=headers,
             files={"audio_file": (filename, audio_file, "audio/wav")},
-            data={"model_id": "whisper-large-v3-turbo"},
             timeout=timeout,
         )
     except requests.exceptions.Timeout as exc:

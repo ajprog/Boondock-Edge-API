@@ -17,7 +17,7 @@ from pathlib import Path
 from serial import Serial, SerialException
 from serial.serialutil import SerialTimeoutException
 import serial.tools.list_ports
-from ..services.settings_manager import get_settings_manager
+from ..services.settings_manager import get_settings_manager, normalize_mac_address
 
 _logger = logging.getLogger(__name__)
 
@@ -230,20 +230,28 @@ def _log_message(port, message):
             _logger.error("Failed to write to log (database and file) for %s: %s / %s", port, exc, file_exc)
 
 
-def _extract_mac_from_message(message):
-    """Extract MAC address from a message if present."""
-    try:
-        if isinstance(message, str):
-            start = message.find('{')
-            end = message.rfind('}')
-            if start != -1 and end != -1 and end > start:
-                json_str = message[start:end + 1]
-                json_data = json.loads(json_str)
-                if isinstance(json_data, dict) and json_data.get('mc'):
-                    return json_data.get('mc').upper()
-    except (json.JSONDecodeError, ValueError, AttributeError):
-        pass
-    return None
+def _extract_mac(json_data):
+    """Find the recorder MAC in telemetry, STATUS, or EXPORT."""
+    if not isinstance(json_data, dict):
+        return None
+    mac = json_data.get('mc')
+    if not mac and json_data.get('status') == 'ok':
+        config = json_data.get('config') or json_data.get('data')
+        if isinstance(config, dict):
+            mac = config.get('mac')
+    if not isinstance(mac, str):
+        return None
+    mac = normalize_mac_address(mac)
+    return mac if len(mac) == 12 and all(c in '0123456789ABCDEF' for c in mac) else None
+
+
+def _clear_port_telemetry(port):
+    """Drop a previous recorder's telemetry while holding the monitoring lock."""
+    _parsed_short_status.pop(port, None)
+    _parsed_health_data.pop(port, None)
+    _parsed_config_data.pop(port, None)
+    _error_logs.pop(port, None)
+    _last_health_poll.pop(port, None)
 
 
 def _ensure_channel_for_mac(mac_address):
@@ -504,6 +512,19 @@ def _process_parsed_message(port, json_data, timestamp):
 
     msg_type = json_data.get('ty')
     ts_iso = timestamp.isoformat()
+    identity_only = False
+
+    # Older builds report identity in the boot message or in CLI replies.
+    if msg_type == 'info' and json_data.get('ms') == 'INIT' and json_data.get('fw'):
+        json_data = {key: json_data[key] for key in ('mc', 'fw', 'si') if key in json_data}
+        msg_type = 'config'
+        identity_only = True
+    elif msg_type is None and json_data.get('status') == 'ok':
+        config = json_data.get('config') or json_data.get('data')
+        if isinstance(config, dict) and config.get('fw') and config.get('mac'):
+            json_data = {'fw': config['fw'], 'mc': config['mac']}
+            msg_type = 'config'
+            identity_only = True
 
     with _monitoring_lock:
         if port not in _error_logs:
@@ -557,6 +578,9 @@ def _process_parsed_message(port, json_data, timestamp):
                 if has_rec:
                     entry['recorder'] = {'data': json_data, 'timestamp': ts_iso}
                 if has_gen:
+                    if identity_only:
+                        previous = (entry.get('general') or {}).get('data', {})
+                        json_data = {**previous, **json_data}
                     entry['general'] = {'data': json_data, 'timestamp': ts_iso}
                 if not has_rec and not has_gen:
                     entry['other'] = {'data': json_data, 'timestamp': ts_iso}
@@ -605,6 +629,20 @@ def _add_message(port, message):
 
     # Try to parse JSON from message
     json_data = _parse_json_message(message)
+    mac_address = _extract_mac(json_data)
+    if mac_address:
+        with _monitoring_lock:
+            previous_mac = _last_known_mac.get(port)
+            recorder_changed = previous_mac is not None and previous_mac != mac_address
+            if recorder_changed:
+                _clear_port_telemetry(port)
+                _pending_config_exports.pop(port, None)
+                _synchronized_config_mac.pop(port, None)
+            _last_known_mac[port] = mac_address
+        if recorder_changed:
+            from .channel_recorder_sync import forget_recorder_configuration
+
+            forget_recorder_configuration(port)
 
     # Fulfill response waiter for JSON {"status":"ok"} or text CLI acks (SET OK, SAVE OK, etc.)
     if _line_indicates_command_ok(message, json_data):
@@ -649,12 +687,7 @@ def _add_message(port, message):
                     port, exc,
                 )
 
-    # Extract and store MAC address if present in message
-    mac_address = _extract_mac_from_message(message)
     if mac_address:
-        with _monitoring_lock:
-            _last_known_mac[port] = mac_address
-
         # Auto-create channel if needed (check at most once per minute per MAC)
         current_time = time.time()
         last_check = _last_channel_check_time.get(mac_address, 0)
@@ -669,41 +702,9 @@ def _add_message(port, message):
     # Reboot: log line with rr (DEVICE_SERIAL) or legacy info INIT (+ optional fw)
     if _detect_reboot(message):
         try:
-            if not json_data or not isinstance(json_data, dict):
-                pass
-            elif json_data.get('rr'):
-                mac_for_reboot = None
+            if isinstance(json_data, dict) and (json_data.get('rr') or json_data.get('fw')):
                 with _monitoring_lock:
                     mac_for_reboot = _last_known_mac.get(port)
-                if not mac_for_reboot:
-                    messages_copy = []
-                    with _monitoring_lock:
-                        if port in _monitoring_messages:
-                            messages_copy = list(_monitoring_messages[port])[-50:]
-                    for msg_entry in messages_copy:
-                        msg_mac = _extract_mac_from_message(msg_entry.get('message', ''))
-                        if msg_mac:
-                            with _monitoring_lock:
-                                _last_known_mac[port] = msg_mac
-                            mac_for_reboot = msg_mac
-                            break
-                _increment_reboot_count(port, mac_for_reboot, timestamp)
-            elif json_data.get('ty') == 'info' and json_data.get('ms') == 'INIT' and json_data.get('fw'):
-                mac_for_reboot = None
-                with _monitoring_lock:
-                    mac_for_reboot = _last_known_mac.get(port)
-                if not mac_for_reboot:
-                    messages_copy = []
-                    with _monitoring_lock:
-                        if port in _monitoring_messages:
-                            messages_copy = list(_monitoring_messages[port])[-50:]
-                    for msg_entry in messages_copy:
-                        msg_mac = _extract_mac_from_message(msg_entry.get('message', ''))
-                        if msg_mac:
-                            with _monitoring_lock:
-                                _last_known_mac[port] = msg_mac
-                            mac_for_reboot = msg_mac
-                            break
                 _increment_reboot_count(port, mac_for_reboot, timestamp)
         except Exception as exc:
             _logger.debug("Error detecting reboot in message: %s", exc)
@@ -835,12 +836,7 @@ def _monitor_serial_port(port):
                         consecutive_errors = 0
                         consecutive_permission_errors = 0  # Reset on successful connection
                         retry_delay = 5.0  # Reset retry delay on successful connection
-                        try:
-                            serial_conn.write(b'HEALTH ?\r\n')
-                            serial_conn.flush()
-                            _last_health_poll[port] = time.time()
-                        except Exception:
-                            pass
+                        _maybe_request_health(port, serial_conn)
                     except (SerialException, PermissionError, OSError) as exc:
                             error_msg = str(exc).lower()
                             is_permission_error = any(keyword in error_msg for keyword in [
@@ -1125,6 +1121,7 @@ def stop_monitoring_for_device(port):
         _pending_config_exports.pop(port, None)
         _synchronized_config_mac.pop(port, None)
         _last_known_mac.pop(port, None)
+        _clear_port_telemetry(port)
         if port not in _monitoring_threads:
             # Even if no thread, ensure connection is closed
             if port in _monitoring_connections:
@@ -1198,14 +1195,20 @@ def is_monitoring_active(port):
 
 
 def _maybe_request_health(port, serial_conn):
-    """Ask firmware for HEALTH so UI gets rc/uc/pq (DEVICE_SERIAL.md)."""
+    """Request recorder counters and, when needed, identity over USB."""
     if is_port_flashing(port) or not serial_conn or not getattr(serial_conn, 'is_open', False):
         return
     now = time.time()
     last = _last_health_poll.get(port)
     if last is not None and (now - last) < _HEALTH_POLL_INTERVAL_SEC:
         return
+    with _monitoring_lock:
+        if port in _response_waiters:
+            return
+        config = _parsed_config_data.get(port, {}).get('data', {})
     try:
+        if last is None or not config.get('fw'):
+            serial_conn.write(b'CONFIG ?\r\n')
         serial_conn.write(b'HEALTH ?\r\n')
         serial_conn.flush()
         _last_health_poll[port] = now
@@ -1858,6 +1861,7 @@ def get_all_parsed_data(port):
     """Get all parsed data for a port (short, health, config, error logs)."""
     with _monitoring_lock:
         return {
+            'mac': _last_known_mac.get(port),
             'short': _parsed_short_status.get(port),
             'health': _normalize_health_state(_parsed_health_data.get(port)),
             'config': _parsed_config_data.get(port),

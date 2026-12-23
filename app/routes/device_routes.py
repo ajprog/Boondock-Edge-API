@@ -120,7 +120,7 @@ def _normalize_cloud_mac_address(mac_str):
         return None
     return ":".join(hx[i : i + 2] for i in range(0, 12, 2))
 
-@device_bp.route('/v1/events', methods=['POST'])
+@device_bp.route('/events', methods=['POST'])
 @swag_from({
     'tags': ['Events'],
     'summary': 'Handle a device lifecycle event',
@@ -442,11 +442,7 @@ def _process_audio_upload_events(channel, raw_events):
 
     return summary
 
-
-@device_bp.route('/v1/audio/s3', methods=['POST'])
-@device_bp.route('/v2/audio/s3', methods=['POST'])
-@device_bp.route('/upload/audio', methods=['POST'])
-@device_bp.route('/v2/audio/upload', methods=['POST'])
+@device_bp.route('/audio/upload', methods=['POST'])
 @require_permission(
     ['device', 'recording.create'], loader=load_request_channel, inject_as='channel'
 )
@@ -972,9 +968,7 @@ def upload_audio_with_events(channel):
         logging.exception("Failed during S3 upload flow: %s", exc)
         return jsonify({"error": "Audio upload failed"}), 500
 
-
-@device_bp.route('/V1/upload/logs', methods=['POST'])
-@device_bp.route('/v1/upload/logs', methods=['POST'])
+@device_bp.route('/logs/upload', methods=['POST'])
 @require_permission(
     ['device'], loader=load_request_channel, inject_as='channel'
 )
@@ -1147,8 +1141,7 @@ def upload_logs(channel):
     
     return jsonify(response), 200
 
-@device_bp.route('/device/settings', methods=['POST'], strict_slashes=False)
-@device_bp.route('/v1/settings', methods=['POST'], strict_slashes=False)
+@device_bp.route('/settings', methods=['POST'], strict_slashes=False)
 @require_permission(
     ['device', 'channel.update'], loader=load_request_channel, inject_as='channel'
 )
@@ -1247,9 +1240,7 @@ def save_device_settings(channel):
     }
     return jsonify(response), 200
 
-
-@device_bp.route('/device/settings/<mac>', methods=['GET'], strict_slashes=False)
-@device_bp.route('/v1/settings/<mac>', methods=['GET'], strict_slashes=False)
+@device_bp.route('/settings/<mac>', methods=['GET'], strict_slashes=False)
 @require_permission(
     ['device', 'channel.read'],
     loader=load_request_channel,
@@ -1305,8 +1296,7 @@ def get_device_settings(mac, channel):
 
     return jsonify(settings), 200
 
-
-@device_bp.route('/v1/firmware/check', methods=['GET'])
+@device_bp.route('/firmware/check', methods=['GET'])
 @require_permission(['device'])
 @swag_from({
     "tags": ["Firmware"],
@@ -1375,8 +1365,7 @@ def firmware_check():
             500,
         )
 
-
-@device_bp.route('/v1/firmware/download/<firmware_id>/<filename>', methods=['GET'])
+@device_bp.route('/firmware/download/<firmware_id>/<filename>', methods=['GET'])
 @require_permission(['device'])
 def firmware_download(firmware_id, filename):
     """Serve OTA binaries from managed firmware storage."""
